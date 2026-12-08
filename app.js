@@ -122,7 +122,7 @@
     $("whoRole").textContent = isOwner() ? "Gérant·e" : "Employé·e";
     $("roleLabel").textContent = isOwner() ? "Espace gérant" : "Comptoir";
     document.querySelectorAll(".owner-only").forEach((n) => { n.hidden = !isOwner(); });
-    $("dayNav").hidden = !isOwner();
+    setView("orders");
     S.today = todayStr(); S.day = S.today; $("dayPick").value = S.day;
 
     if (isOwner()) {
@@ -169,6 +169,8 @@
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "menu_items" }, async () => { await loadMenu(); renderAll(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "settings" }, async () => { await loadMenu(); renderAll(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => { if (S.view === "month") refreshMonthSoon(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "expenses" }, () => { if (S.view === "month") refreshMonthSoon(); })
       .subscribe();
   }
   // Passe au jour suivant à minuit, et se met à jour quand l'onglet revient au premier plan.
@@ -476,6 +478,230 @@
     document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     renderOrders();
   }));
+
+  /* ---------- gérant : bilan du mois et dépenses ---------- */
+  const CATS = ["Matières premières", "Salaires", "Loyer", "Électricité, eau, gaz", "Équipement",
+    "Entretien et réparations", "Emballages et consommables", "Impôts et taxes", "Autre"];
+  S.view = "orders"; S.month = todayStr().slice(0, 7); S.monthDays = []; S.expenses = []; S.monthLoaded = false;
+
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  function monthRange(m) {
+    const [y, mo] = m.split("-").map(Number);
+    const last = new Date(y, mo, 0).getDate();
+    return { from: m + "-01", to: m + "-" + String(last).padStart(2, "0"), last };
+  }
+  function shiftMonth(m, n) {
+    const [y, mo] = m.split("-").map(Number);
+    const d = new Date(y, mo - 1 + n, 1);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  }
+  function niceMonth(m) {
+    const [y, mo] = m.split("-").map(Number);
+    return cap(new Date(y, mo - 1, 1).toLocaleDateString(LOCALE, { month: "long", year: "numeric" }));
+  }
+  function shortDay(str) {
+    const [y, m, d] = str.split("-").map(Number);
+    return cap(new Date(y, m - 1, d).toLocaleDateString(LOCALE, { weekday: "short", day: "numeric" }));
+  }
+
+  function setView(v) {
+    S.view = isOwner() ? v : "orders";
+    $("ordersView").hidden = S.view !== "orders";
+    $("monthView").hidden = S.view !== "month";
+    $("dayNav").hidden = !isOwner() || S.view !== "orders";
+    document.querySelectorAll("#viewNav button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
+    if (S.view === "month") openMonth(S.month);
+  }
+  document.querySelectorAll("#viewNav button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+
+  async function loadMonth() {
+    const m = S.month, { from, to } = monthRange(m);
+    const [r, e] = await Promise.all([
+      sb.rpc("month_report", { p_from: from, p_to: to }),
+      sb.from("expenses").select("*").gte("day", from).lte("day", to)
+        .order("day", { ascending: false }).order("created_at", { ascending: false }).limit(1000)
+    ]);
+    if (m !== S.month) return;
+    const err = r.error || e.error;
+    if (err) {
+      console.error(err);
+      S.monthDays = []; S.expenses = [];
+      setStatus("Impossible de charger le bilan du mois. Si c'est la première fois, exécutez la dernière version de supabase-setup.sql dans Supabase. (" + (err.message || "") + ")", true);
+      return;
+    }
+    S.monthDays = r.data || []; S.expenses = e.data || [];
+    S.monthLoaded = true;
+    setStatus("");
+  }
+  async function openMonth(m) {
+    S.month = m; $("monthPick").value = m;
+    const { from, to } = monthRange(m), t = todayStr();
+    const cur = $("expDay").value;
+    if (!cur || cur < from || cur > to) $("expDay").value = (t >= from && t <= to) ? t : from;
+    S.monthDays = []; S.expenses = []; renderMonth();
+    await loadMonth(); renderMonth();
+  }
+  let monthT;
+  function refreshMonthSoon() {
+    clearTimeout(monthT);
+    monthT = setTimeout(async () => { await loadMonth(); renderMonth(); }, 400);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && S.user && S.view === "month") refreshMonthSoon();
+  });
+
+  function monthTotals() {
+    let income = 0, billed = 0, orders = 0, exp = 0;
+    for (const d of S.monthDays) { income += Number(d.paid_cents) || 0; billed += Number(d.total_cents) || 0; orders += Number(d.orders) || 0; }
+    for (const x of S.expenses) exp += x.amount_cents;
+    return { income, billed, unpaid: Math.max(0, billed - income), orders, exp, net: income - exp };
+  }
+
+  function renderMonth() {
+    if (!isOwner()) return;
+    const T = monthTotals();
+    $("monthTitle").textContent = "Bilan — " + niceMonth(S.month);
+    $("mIncome").textContent = money(T.income);
+    $("mIncomeN").textContent = "sur " + money(T.billed) + " facturé";
+    $("mExp").textContent = money(T.exp);
+    $("mExpN").textContent = plural(S.expenses.length, "dépense", "dépenses");
+    $("mNet").textContent = (T.net > 0 ? "+" : "") + money(T.net);
+    $("mNetBox").className = T.net < 0 ? "net-neg" : "net-pos";
+    $("mOrders").textContent = String(T.orders);
+    $("mUnpaid").textContent = T.unpaid ? money(T.unpaid) + " encore impayé" : "tout est encaissé";
+    $("mIncome2").textContent = money(T.income);
+    $("mExp2").textContent = money(T.exp);
+    $("mNet2").textContent = (T.net > 0 ? "+" : "") + money(T.net);
+    $("mNet2").classList.toggle("neg", T.net < 0);
+    const uw = $("mUnpaidWarn");
+    uw.hidden = !T.unpaid;
+    uw.textContent = T.unpaid ? money(T.unpaid) + " de commandes de ce mois restent impayées. Elles ne comptent pas dans les recettes tant qu'elles ne sont pas encaissées." : "";
+
+    // Dépenses du mois
+    const list = $("expList"); list.replaceChildren();
+    $("expCount").textContent = S.expenses.length ? plural(S.expenses.length, "ligne", "lignes") : "";
+    if (!S.expenses.length) {
+      list.append(el("p", { class: "empty", text: S.monthLoaded
+        ? "Aucune dépense enregistrée pour ce mois. Ajoutez la première avec le formulaire ci-dessus : achats, salaires, loyer, factures…"
+        : "Chargement…" }));
+    }
+    for (const x of S.expenses) {
+      list.append(el("div", { class: "exp-row" },
+        el("span", { class: "what" }, document.createTextNode(x.label), el("small", { text: shortDay(x.day) + " · " + x.category })),
+        el("span", { class: "amt num", text: money(x.amount_cents) }),
+        deleteExpenseButton(x)));
+    }
+
+    // Par catégorie
+    const byCat = new Map();
+    for (const x of S.expenses) byCat.set(x.category, (byCat.get(x.category) || 0) + x.amount_cents);
+    const cats = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+    const max = cats.length ? cats[0][1] : 0;
+    const bars = $("catBars"); bars.replaceChildren();
+    if (!cats.length) bars.append(el("p", { class: "empty", text: "Les dépenses apparaîtront ici, regroupées par catégorie." }));
+    for (const [cat, c] of cats) {
+      const fill = el("div", { class: "fill" }); fill.style.width = Math.max(2, Math.round(c / max * 100)) + "%";
+      const pct = T.exp ? Math.round(c / T.exp * 100) : 0;
+      bars.append(el("div", { class: "cat-bar" },
+        el("div", { class: "top" }, el("span", { text: cat }), el("span", { class: "num", text: money(c) + " · " + pct + " %" })),
+        el("div", { class: "track" }, fill)));
+    }
+
+    // Jour par jour (jours avec activité, du plus récent au plus ancien)
+    const days = new Map();
+    const get = (d) => days.get(d) || (days.set(d, { orders: 0, income: 0, exp: 0 }), days.get(d));
+    for (const d of S.monthDays) { const r = get(d.day); r.orders = Number(d.orders) || 0; r.income = Number(d.paid_cents) || 0; }
+    for (const x of S.expenses) get(x.day).exp += x.amount_cents;
+    const tb = $("daysBody"); tb.replaceChildren();
+    const keys = [...days.keys()].sort().reverse();
+    if (!keys.length) tb.append(el("tr", null, el("td", { colspan: "5", class: "empty", text: S.monthLoaded ? "Aucune activité ce mois-ci." : "Chargement…" })));
+    const t = todayStr();
+    for (const k of keys) {
+      const r = days.get(k), net = r.income - r.exp;
+      const tr = el("tr", { class: k === t ? "today" : "" },
+        el("td", { text: shortDay(k) }),
+        el("td", { class: "r num", text: String(r.orders) }),
+        el("td", { class: "r num", text: money(r.income) }),
+        el("td", { class: "r num", text: r.exp ? money(r.exp) : "—" }),
+        el("td", { class: "r num" + (net < 0 ? " neg" : ""), text: (net > 0 ? "+" : "") + money(net) }));
+      tb.append(tr);
+    }
+    $("dOrders").textContent = String(T.orders);
+    $("dIncome").textContent = money(T.income);
+    $("dExp").textContent = money(T.exp);
+    $("dNet").textContent = (T.net > 0 ? "+" : "") + money(T.net);
+    $("dNet").classList.toggle("neg", T.net < 0);
+  }
+
+  function deleteExpenseButton(x) {
+    let armed = false, t;
+    const b = el("button", { class: "btn small ghost danger", type: "button", text: "Supprimer", "aria-label": "Supprimer la dépense " + x.label });
+    b.addEventListener("click", async () => {
+      if (!armed) {
+        armed = true; b.textContent = "Confirmer"; b.classList.add("armed");
+        t = setTimeout(() => { armed = false; b.textContent = "Supprimer"; b.classList.remove("armed"); }, 4000);
+        return;
+      }
+      clearTimeout(t);
+      const { error } = await sb.from("expenses").delete().eq("id", x.id);
+      if (error) { failed(error, "supprimer la dépense"); return; }
+      toast("Dépense supprimée");
+      await loadMonth(); renderMonth();
+    });
+    return b;
+  }
+
+  // Formulaire d'ajout
+  $("expCat").replaceChildren(...CATS.map((c) => el("option", { value: c, text: c })));
+  $("expCat").value = "Matières premières";
+  let expSaving = false;
+  $("expForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (expSaving) return;
+    const day = $("expDay").value, label = $("expLabel").value.trim(), cents = toCents($("expAmount").value);
+    if (!day) { toast("Choisissez la date"); return; }
+    if (!label) { toast("Indiquez le libellé de la dépense"); return; }
+    if (!cents) { toast("Saisissez un montant, par ex. 1500 ou 1500,50"); return; }
+    expSaving = true; $("expSubmit").disabled = true;
+    const { error } = await sb.from("expenses").insert({ day, label: label.slice(0, 80), category: $("expCat").value, amount_cents: cents });
+    expSaving = false; $("expSubmit").disabled = false;
+    if (error) { failed(error, "enregistrer la dépense"); return; }
+    $("expLabel").value = ""; $("expAmount").value = ""; $("expLabel").focus();
+    toast("Dépense ajoutée : " + money(cents));
+    if (day.slice(0, 7) !== S.month) await openMonth(day.slice(0, 7));
+    else { await loadMonth(); renderMonth(); }
+  });
+
+  // Navigation par mois
+  $("monthPick").addEventListener("change", (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) openMonth(e.target.value); });
+  $("prevMonth").addEventListener("click", () => openMonth(shiftMonth(S.month, -1)));
+  $("nextMonth").addEventListener("click", () => openMonth(shiftMonth(S.month, 1)));
+  $("thisMonth").addEventListener("click", () => openMonth(todayStr().slice(0, 7)));
+
+  // Export CSV (s'ouvre dans Excel / LibreOffice ; séparateur « ; » pour les réglages français)
+  $("exportCsv").addEventListener("click", () => {
+    const n = (c) => ((c || 0) / 100).toFixed(2).replace(".", ",");
+    const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+    const T = monthTotals();
+    const lines = [
+      [q("Bilan " + niceMonth(S.month))].join(";"),
+      "",
+      ["Recettes encaissées", n(T.income)].map(q).join(";"),
+      ["Dépenses", n(T.exp)].map(q).join(";"),
+      ["Résultat", n(T.net)].map(q).join(";"),
+      ["Impayés", n(T.unpaid)].map(q).join(";"),
+      "",
+      ["Jour", "Commandes", "Recettes", "Facturé"].map(q).join(";"),
+      ...S.monthDays.map((d) => [d.day, d.orders, n(Number(d.paid_cents)), n(Number(d.total_cents))].map(q).join(";")),
+      "",
+      ["Date", "Libellé", "Catégorie", "Montant"].map(q).join(";"),
+      ...S.expenses.slice().reverse().map((x) => [x.day, x.label, x.category, n(x.amount_cents)].map(q).join(";"))
+    ];
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: "tartuccino-bilan-" + S.month + ".csv" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
 
   function renderAll() { renderMenu(); renderCart(); renderOrders(); renderSummary(); renderMenuEditor(); }
 

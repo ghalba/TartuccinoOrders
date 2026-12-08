@@ -147,6 +147,32 @@ details.panel summary { cursor: pointer; font-family: var(--font-display); font-
 .menu-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px auto; gap: 8px; }
 .row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
+.view { display: grid; gap: 20px; }
+.tabs.views { justify-self: start; }
+.tabs.views button { padding: 8px 18px; font-size: 0.98rem; }
+h3.sub { font-family: var(--font-display); font-weight: 400; font-size: 1.15rem; margin: 6px 0 0; }
+.exp-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.exp-form .wide { grid-column: 1 / -1; }
+.fld { display: grid; gap: 4px; min-width: 0; }
+select.field { appearance: auto; }
+.exp-list { display: grid; gap: 6px; }
+.exp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.exp-row .d { color: var(--muted); font-size: 0.88rem; }
+.exp-row .what { min-width: 0; overflow-wrap: anywhere; }
+.exp-row .what small { display: block; color: var(--muted); font-size: 0.82rem; }
+.exp-row .amt { font-weight: 600; color: var(--terra-deep); }
+.cat-bars { display: grid; gap: 10px; }
+.cat-bar { display: grid; gap: 4px; }
+.cat-bar .top { display: flex; justify-content: space-between; gap: 10px; font-size: 0.95rem; }
+.cat-bar .track { height: 8px; border-radius: 999px; background: var(--sage-soft); overflow: hidden; }
+.cat-bar .fill { height: 100%; border-radius: 999px; background: var(--terra); }
+.summary .net-pos .big { color: var(--sage-deep); }
+.summary .net-neg .big { color: var(--danger); }
+.neg { color: var(--danger); }
+#monthView .daynav { flex-wrap: wrap; }
+#monthView input[type=month] { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; }
+tr.today td { background: var(--sage-soft); }
+@media (max-width: 420px) { .exp-row { grid-template-columns: minmax(0, 1fr) auto; } .exp-row .btn { grid-column: 1 / -1; justify-self: end; } }
 .login { max-width: 400px; margin: 6vh auto 0; background: var(--bg); border-color: transparent; }
 .login .logo { width: 240px; max-width: 100%; display: block; margin: 0 auto 6px; }
 .login form { display: grid; gap: 12px; }
@@ -201,6 +227,12 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
 
   <p class="status" id="status" hidden></p>
 
+  <nav class="tabs views owner-only" id="viewNav" aria-label="Sections">
+    <button type="button" data-view="orders" aria-pressed="true">Commandes</button>
+    <button type="button" data-view="month" aria-pressed="false">Bilan du mois</button>
+  </nav>
+
+  <div class="view" id="ordersView">
   <section class="summary owner-only" aria-label="Résumé de la journée">
     <div class="collected"><span class="label">Encaissé</span><span class="big num" id="sumPaid">0,00</span><small id="sumPaidN">0 commande payée</small></div>
     <div class="due"><span class="label">Reste à payer</span><span class="big num" id="sumDue">0,00</span><small id="sumDueN">0 commande impayée</small></div>
@@ -279,6 +311,65 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
       <span class="status" id="menuStatus"></span>
     </div>
   </details>
+  </div><!-- /ordersView -->
+
+  <!-- Gérant : bilan du mois et dépenses -->
+  <div class="view" id="monthView" hidden>
+    <div class="panel-head">
+      <h2 id="monthTitle">Bilan du mois</h2>
+      <div class="daynav">
+        <button class="btn small" id="prevMonth" type="button" aria-label="Mois précédent">‹</button>
+        <input type="month" id="monthPick" aria-label="Mois">
+        <button class="btn small" id="nextMonth" type="button" aria-label="Mois suivant">›</button>
+        <button class="btn small" id="thisMonth" type="button">Ce mois-ci</button>
+        <button class="btn small" id="exportCsv" type="button">Exporter (CSV)</button>
+      </div>
+    </div>
+
+    <section class="summary" aria-label="Résumé du mois">
+      <div class="collected"><span class="label">Recettes encaissées</span><span class="big num" id="mIncome">0,00</span><small id="mIncomeN"></small></div>
+      <div class="due"><span class="label">Dépenses</span><span class="big num" id="mExp">0,00</span><small id="mExpN"></small></div>
+      <div id="mNetBox"><span class="label">Résultat</span><span class="big num" id="mNet">0,00</span><small>recettes − dépenses</small></div>
+      <div><span class="label">Commandes</span><span class="big num" id="mOrders">0</span><small id="mUnpaid"></small></div>
+    </section>
+
+    <div class="main">
+      <section class="panel" aria-labelledby="expH">
+        <h2 id="expH">Ajouter une dépense</h2>
+        <form class="exp-form" id="expForm" autocomplete="off">
+          <label class="fld"><span class="label">Date</span><input class="field" type="date" id="expDay" required></label>
+          <label class="fld"><span class="label">Montant</span><input class="field num" id="expAmount" inputmode="decimal" placeholder="0,00" required></label>
+          <label class="fld wide"><span class="label">Libellé</span><input class="field" id="expLabel" maxlength="80" placeholder="ex. Lait 20 L, facture d'électricité" required></label>
+          <label class="fld wide"><span class="label">Catégorie</span><select class="field" id="expCat"></select></label>
+          <button class="btn primary wide" type="submit" id="expSubmit">Ajouter la dépense</button>
+        </form>
+        <div class="panel-head"><h3 class="sub">Dépenses du mois</h3><span class="label" id="expCount"></span></div>
+        <div class="exp-list" id="expList"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="catH">
+        <h2 id="catH">Dépenses par catégorie</h2>
+        <div class="cat-bars" id="catBars"></div>
+        <div class="close-box">
+          <div class="close-row"><span>Recettes encaissées</span><span class="num" id="mIncome2">0,00</span></div>
+          <div class="close-row"><span>Dépenses</span><span class="num" id="mExp2">0,00</span></div>
+          <div class="close-row grand"><span>Résultat du mois</span><span class="num" id="mNet2">0,00</span></div>
+          <p class="warn" id="mUnpaidWarn" hidden></p>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="daysH">
+      <h2 id="daysH">Jour par jour</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Jour</th><th class="r">Commandes</th><th class="r">Recettes</th><th class="r">Dépenses</th><th class="r">Résultat</th></tr></thead>
+          <tbody id="daysBody"></tbody>
+          <tfoot><tr><td>Total</td><td class="r num" id="dOrders">0</td><td class="r num" id="dIncome">0,00</td><td class="r num" id="dExp">0,00</td><td class="r num" id="dNet">0,00</td></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  </div><!-- /monthView -->
 </div>
 
 <div class="toast" id="toast" role="status" hidden></div>

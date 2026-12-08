@@ -152,18 +152,53 @@ create trigger orders_before_update
   before update on public.orders for each row execute function public.orders_before_update();
 
 ------------------------------------------------------------
+-- 3b. Expenses (dépenses) and the monthly report
+------------------------------------------------------------
+create table if not exists public.expenses (
+  id           bigint generated always as identity primary key,
+  day          date not null,
+  label        text not null check (length(label) between 1 and 80),
+  category     text not null default 'Autre' check (length(category) between 1 and 40),
+  amount_cents int  not null check (amount_cents > 0),
+  created_at   timestamptz not null default now(),
+  created_by   uuid default auth.uid() references auth.users(id) on delete set null
+);
+create index if not exists expenses_day_idx on public.expenses (day);
+
+-- Daily totals of orders between two dates, added up inside the database
+-- so a busy month never hits a row limit. Returns nothing for non-owners.
+create or replace function public.month_report(p_from date, p_to date)
+returns table (day date, orders bigint, total_cents bigint, paid_cents bigint)
+language sql stable set search_path = public as $$
+  select o.day, count(*), coalesce(sum(o.total_cents), 0)::bigint, coalesce(sum(o.paid_cents), 0)::bigint
+  from public.orders o
+  where o.day between p_from and p_to and public.is_owner()
+  group by o.day
+  order by o.day;
+$$;
+revoke execute on function public.month_report(date, date) from public, anon;
+grant execute on function public.month_report(date, date) to authenticated;
+
+------------------------------------------------------------
 -- 4. Who can do what
 --    Employees: see the menu, log orders, see, change and mark paid the last 36 hours of orders.
---    Owner:     all of that, plus every past day, the menu, and deleting orders.
+--    Owner:     all of that, plus every past day, the menu, deleting orders,
+--               expenses and the monthly report.
 --    Not signed in: nothing.
 ------------------------------------------------------------
 alter table public.profiles   enable row level security;
 alter table public.settings   enable row level security;
 alter table public.menu_items enable row level security;
 alter table public.orders     enable row level security;
+alter table public.expenses   enable row level security;
 
-revoke all on public.profiles, public.settings, public.menu_items, public.orders from anon;
-revoke all on public.profiles, public.settings, public.menu_items, public.orders from authenticated;
+revoke all on public.profiles, public.settings, public.menu_items, public.orders, public.expenses from anon;
+revoke all on public.profiles, public.settings, public.menu_items, public.orders, public.expenses from authenticated;
+grant select, insert, update, delete on public.expenses to authenticated;
+
+drop policy if exists "expenses: owner only" on public.expenses;
+create policy "expenses: owner only" on public.expenses
+  for all to authenticated using (public.is_owner()) with check (public.is_owner());
 grant select on public.profiles to authenticated;
 grant select, update on public.settings to authenticated;
 grant select, insert, update, delete on public.menu_items to authenticated;
@@ -211,6 +246,7 @@ begin
   begin alter publication supabase_realtime add table public.orders;     exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.menu_items; exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.settings;   exception when duplicate_object then null; end;
+  begin alter publication supabase_realtime add table public.expenses;   exception when duplicate_object then null; end;
 end $$;
 
 ------------------------------------------------------------

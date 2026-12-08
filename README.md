@@ -88,6 +88,19 @@ These rules are enforced by the database, not just hidden in the page. An employ
   - items sold
   - orders per employee
 
+## Monthly report and expenses (owner)
+
+Open the **Bilan du mois** tab.
+
+- **Recettes encaissées**: money actually received for the month's orders.
+- **Dépenses**: everything you recorded as an expense.
+- **Résultat**: income minus expenses, in green if positive and red if negative.
+- **Ajouter une dépense**: date, amount, label (for example "Lait 20 L") and category (raw materials, salaries, rent, utilities…).
+- **Dépenses par catégorie** shows where the money goes, and **Jour par jour** shows each day's result.
+- **Exporter (CSV)** downloads the month for Excel or your accountant.
+
+Only owners can see or add expenses.
+
 ## Managing staff
 
 - **New employee:** Supabase → Authentication → Users → **Add user**.
