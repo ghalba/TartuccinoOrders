@@ -204,6 +204,47 @@ revoke execute on function public.months_report() from public, anon;
 grant execute on function public.months_report() to authenticated;
 
 ------------------------------------------------------------
+-- 3c. Read-only export for the Google Sheet
+--     The sheet sends a secret key; only its SHA-256 fingerprint is stored here,
+--     and this table can't be read or changed through the website or the API.
+--     The key itself is created separately (never put it in this public file).
+------------------------------------------------------------
+create table if not exists public.export_keys (
+  key_hash   text primary key,
+  label      text not null default '',
+  created_at timestamptz not null default now()
+);
+alter table public.export_keys enable row level security;
+revoke all on public.export_keys from anon, authenticated;
+
+-- Returns daily sales totals and all expenses as one JSON value. Reads only; changes nothing.
+create or replace function public.sheet_export(p_key text)
+returns jsonb
+language plpgsql stable security definer set search_path = public, extensions as $$
+begin
+  if p_key is null or length(p_key) < 32 or not exists (
+    select 1 from public.export_keys where key_hash = encode(extensions.digest(p_key, 'sha256'), 'hex')
+  ) then
+    raise exception 'Clé d''export invalide';
+  end if;
+  return jsonb_build_object(
+    'generated_at', now(),
+    'currency', (select currency from public.settings where id = 1),
+    'days', (
+      select coalesce(jsonb_agg(jsonb_build_object('day', d.day, 'orders', d.n, 'total', d.t, 'paid', d.p) order by d.day), '[]'::jsonb)
+      from (select day, count(*) as n, sum(total_cents) as t, sum(paid_cents) as p from public.orders group by day) d
+    ),
+    'expenses', (
+      select coalesce(jsonb_agg(jsonb_build_object('day', e.day, 'amount', e.amount_cents, 'category', e.category,
+               'label', e.label, 'invoice', e.invoice, 'accountant', e.accountant) order by e.day, e.id), '[]'::jsonb)
+      from public.expenses e
+    )
+  );
+end $$;
+revoke execute on function public.sheet_export(text) from public;
+grant execute on function public.sheet_export(text) to anon, authenticated;
+
+------------------------------------------------------------
 -- 4. Who can do what
 --    Employees: see the menu, log orders, see, change and mark paid the last 36 hours of orders.
 --    Owner:     all of that, plus every past day, the menu, deleting orders,
