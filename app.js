@@ -208,8 +208,24 @@
     if (!S.cart.length) c.append(el("p", { class: "empty", text: "Touchez un article du menu pour commencer la commande." }));
     else {
       S.cart.forEach((l, i) => {
+        // En modification, le prix unitaire de chaque ligne est modifiable
+        let nameCell = el("span", { class: "name", text: l.name });
+        if (S.editing) {
+          const inp = el("input", { class: "field num price-edit", id: "linePrice-" + i, inputmode: "decimal",
+            "aria-label": "Prix unitaire : " + l.name });
+          inp.value = numFmt.format(l.cents / 100).replace(/\s/g, "");
+          inp.addEventListener("change", () => {
+            const v = toCents(inp.value);
+            if (v === null) { toast("Prix invalide, par ex. 148,5"); inp.value = numFmt.format(l.cents / 100).replace(/\s/g, ""); return; }
+            l.cents = v; renderCart();
+            const again = $("linePrice-" + i); if (again) again.blur();
+          });
+          inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); inp.dispatchEvent(new Event("change")); } });
+          nameCell = el("span", { class: "name" }, document.createTextNode(l.name),
+            el("label", { class: "price-line", for: "linePrice-" + i }, el("small", { text: "Prix unitaire" }), inp));
+        }
         c.append(el("div", { class: "cart-line" },
-          el("span", { class: "name", text: l.name }),
+          nameCell,
           el("span", { class: "qty" },
             el("button", { type: "button", "aria-label": "Un de moins : " + l.name, text: "−", onclick: () => { l.qty--; if (l.qty <= 0) S.cart.splice(i, 1); renderCart(); } }),
             el("span", { class: "num", text: String(l.qty) }),
