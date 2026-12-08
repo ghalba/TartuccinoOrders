@@ -164,6 +164,10 @@ create table if not exists public.expenses (
   created_by   uuid default auth.uid() references auth.users(id) on delete set null
 );
 create index if not exists expenses_day_idx on public.expenses (day);
+-- Invoice status (OUI / NON / EN ATTENTE …), sent to the accountant, and where the line came from
+alter table public.expenses add column if not exists invoice    text not null default '' check (length(invoice) <= 30);
+alter table public.expenses add column if not exists accountant boolean not null default false;
+alter table public.expenses add column if not exists source     text not null default 'app';
 
 -- Daily totals of orders between two dates, added up inside the database
 -- so a busy month never hits a row limit. Returns nothing for non-owners.

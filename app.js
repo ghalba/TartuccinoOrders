@@ -480,8 +480,10 @@
   }));
 
   /* ---------- gérant : bilan du mois et dépenses ---------- */
-  const CATS = ["Matières premières", "Salaires", "Loyer", "Électricité, eau, gaz", "Équipement",
-    "Entretien et réparations", "Emballages et consommables", "Impôts et taxes", "Autre"];
+  // Catégories du cahier Excel de Tartuccino (les plus utilisées d'abord)
+  const CATS = ["CONSOMMABLE", "SALAIRE", "OUVRIER", "MATERIEL", "MATERIEL PETIT", "LOYER", "FACTURE",
+    "DECO", "COMPTABLE", "CNSS", "ONAS", "ACCESSOIR", "PHARMACIE", "DIVERS"];
+  const INVOICE = ["", "OUI", "NON", "EN ATTENTE"];
   S.view = "orders"; S.month = todayStr().slice(0, 7); S.monthDays = []; S.expenses = []; S.monthLoaded = false;
 
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -586,11 +588,23 @@
         : "Chargement…" }));
     }
     for (const x of S.expenses) {
+      const tags = el("span", { class: "tags" });
+      if (x.invoice) tags.append(el("span", { class: "tag" + (x.invoice === "OUI" ? " ok" : x.invoice === "NON" ? "" : " wait"), text: "Facture : " + x.invoice.toLowerCase() }));
+      const acc = el("button", { class: "tag tag-btn" + (x.accountant ? " ok" : ""), type: "button",
+        title: x.accountant ? "Envoyé au comptable — cliquer pour annuler" : "Pas encore envoyé au comptable — cliquer pour marquer envoyé",
+        text: x.accountant ? "Comptable ✓" : "Comptable : non" });
+      acc.addEventListener("click", () => toggleAccountant(x, acc));
+      tags.append(acc);
       list.append(el("div", { class: "exp-row" },
-        el("span", { class: "what" }, document.createTextNode(x.label), el("small", { text: shortDay(x.day) + " · " + x.category })),
+        el("span", { class: "what" }, document.createTextNode(x.label), el("small", { text: shortDay(x.day) + " · " + x.category }), tags),
         el("span", { class: "amt num", text: money(x.amount_cents) }),
         deleteExpenseButton(x)));
     }
+    // Catégories : celles du cahier + celles déjà utilisées ce mois-ci
+    const sel = $("expCat"), keep = sel.value;
+    const all = [...CATS, ...S.expenses.map((x) => x.category).filter((c) => c && !CATS.includes(c))];
+    const uniq = [...new Set(all)];
+    if (sel.options.length !== uniq.length) { sel.replaceChildren(...uniq.map((c) => el("option", { value: c, text: c }))); sel.value = uniq.includes(keep) ? keep : CATS[0]; }
 
     // Par catégorie
     const byCat = new Map();
@@ -633,6 +647,14 @@
     $("dNet").classList.toggle("neg", T.net < 0);
   }
 
+  async function toggleAccountant(x, btn) {
+    btn.disabled = true;
+    const { error } = await sb.from("expenses").update({ accountant: !x.accountant }).eq("id", x.id);
+    if (error) { btn.disabled = false; failed(error, "modifier la dépense"); return; }
+    toast(!x.accountant ? "Marquée envoyée au comptable" : "Marquée non envoyée au comptable");
+    await loadMonth(); renderMonth();
+  }
+
   function deleteExpenseButton(x) {
     let armed = false, t;
     const b = el("button", { class: "btn small ghost danger", type: "button", text: "Supprimer", "aria-label": "Supprimer la dépense " + x.label });
@@ -653,7 +675,8 @@
 
   // Formulaire d'ajout
   $("expCat").replaceChildren(...CATS.map((c) => el("option", { value: c, text: c })));
-  $("expCat").value = "Matières premières";
+  $("expCat").value = CATS[0];
+  $("expInvoice").replaceChildren(...INVOICE.map((v) => el("option", { value: v, text: v ? v.charAt(0) + v.slice(1).toLowerCase() : "—" })));
   let expSaving = false;
   $("expForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -663,10 +686,11 @@
     if (!label) { toast("Indiquez le libellé de la dépense"); return; }
     if (!cents) { toast("Saisissez un montant, par ex. 1500 ou 1500,50"); return; }
     expSaving = true; $("expSubmit").disabled = true;
-    const { error } = await sb.from("expenses").insert({ day, label: label.slice(0, 80), category: $("expCat").value, amount_cents: cents });
+    const { error } = await sb.from("expenses").insert({ day, label: label.slice(0, 80), category: $("expCat").value, amount_cents: cents,
+      invoice: $("expInvoice").value, accountant: $("expAccountant").checked });
     expSaving = false; $("expSubmit").disabled = false;
     if (error) { failed(error, "enregistrer la dépense"); return; }
-    $("expLabel").value = ""; $("expAmount").value = ""; $("expLabel").focus();
+    $("expLabel").value = ""; $("expAmount").value = ""; $("expInvoice").value = ""; $("expAccountant").checked = false; $("expLabel").focus();
     toast("Dépense ajoutée : " + money(cents));
     if (day.slice(0, 7) !== S.month) await openMonth(day.slice(0, 7));
     else { await loadMonth(); renderMonth(); }
@@ -694,8 +718,8 @@
       ["Jour", "Commandes", "Recettes", "Facturé"].map(q).join(";"),
       ...S.monthDays.map((d) => [d.day, d.orders, n(Number(d.paid_cents)), n(Number(d.total_cents))].map(q).join(";")),
       "",
-      ["Date", "Libellé", "Catégorie", "Montant"].map(q).join(";"),
-      ...S.expenses.slice().reverse().map((x) => [x.day, x.label, x.category, n(x.amount_cents)].map(q).join(";"))
+      ["Date", "Libellé", "Catégorie", "Montant", "Facture", "Envoyé comptable"].map(q).join(";"),
+      ...S.expenses.slice().reverse().map((x) => [x.day, x.label, x.category, n(x.amount_cents), x.invoice || "", x.accountant ? "OUI" : "NON"].map(q).join(";"))
     ];
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = el("a", { href: URL.createObjectURL(blob), download: "tartuccino-bilan-" + S.month + ".csv" });

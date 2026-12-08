@@ -155,12 +155,18 @@ h3.sub { font-family: var(--font-display); font-weight: 400; font-size: 1.15rem;
 .exp-form .wide { grid-column: 1 / -1; }
 .fld { display: grid; gap: 4px; min-width: 0; }
 select.field { appearance: auto; }
-.exp-list { display: grid; gap: 6px; }
+.exp-list { display: grid; gap: 6px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
 .exp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .exp-row .d { color: var(--muted); font-size: 0.88rem; }
 .exp-row .what { min-width: 0; overflow-wrap: anywhere; }
 .exp-row .what small { display: block; color: var(--muted); font-size: 0.82rem; }
 .exp-row .amt { font-weight: 600; color: var(--terra-deep); }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tag { font: inherit; font-size: 0.74rem; font-weight: 500; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.tag.ok { background: var(--sage-soft); border-color: var(--sage-soft); color: var(--sage-deep); }
+.tag.wait { background: var(--terra-soft); border-color: var(--terra-soft); color: var(--terra-deep); }
+.tag-btn { cursor: pointer; }
+.tag-btn:hover { border-color: var(--sage); }
 .cat-bars { display: grid; gap: 10px; }
 .cat-bar { display: grid; gap: 4px; }
 .cat-bar .top { display: flex; justify-content: space-between; gap: 10px; font-size: 0.95rem; }
@@ -340,7 +346,9 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
           <label class="fld"><span class="label">Date</span><input class="field" type="date" id="expDay" required></label>
           <label class="fld"><span class="label">Montant</span><input class="field num" id="expAmount" inputmode="decimal" placeholder="0,00" required></label>
           <label class="fld wide"><span class="label">Libellé</span><input class="field" id="expLabel" maxlength="80" placeholder="ex. Lait 20 L, facture d'électricité" required></label>
-          <label class="fld wide"><span class="label">Catégorie</span><select class="field" id="expCat"></select></label>
+          <label class="fld"><span class="label">Catégorie</span><select class="field" id="expCat"></select></label>
+          <label class="fld"><span class="label">Facture</span><select class="field" id="expInvoice"></select></label>
+          <label class="check wide"><input type="checkbox" id="expAccountant"> Envoyé au comptable</label>
           <button class="btn primary wide" type="submit" id="expSubmit">Ajouter la dépense</button>
         </form>
         <div class="panel-head"><h3 class="sub">Dépenses du mois</h3><span class="label" id="expCount"></span></div>
