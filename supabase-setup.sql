@@ -183,6 +183,26 @@ $$;
 revoke execute on function public.month_report(date, date) from public, anon;
 grant execute on function public.month_report(date, date) to authenticated;
 
+-- One line per month (sales and expenses) for the "Résumé des mois" table. Owners only.
+create or replace function public.months_report()
+returns table (month text, orders bigint, total_cents bigint, paid_cents bigint, expense_cents bigint)
+language sql stable set search_path = public as $$
+  with o as (
+    select to_char(day, 'YYYY-MM') as m, count(*) as n, sum(total_cents) as t, sum(paid_cents) as p
+    from public.orders group by 1
+  ), e as (
+    select to_char(day, 'YYYY-MM') as m, sum(amount_cents) as x
+    from public.expenses group by 1
+  )
+  select coalesce(o.m, e.m), coalesce(o.n, 0)::bigint, coalesce(o.t, 0)::bigint,
+         coalesce(o.p, 0)::bigint, coalesce(e.x, 0)::bigint
+  from o full join e on o.m = e.m
+  where public.is_owner()
+  order by 1;
+$$;
+revoke execute on function public.months_report() from public, anon;
+grant execute on function public.months_report() to authenticated;
+
 ------------------------------------------------------------
 -- 4. Who can do what
 --    Employees: see the menu, log orders, see, change and mark paid the last 36 hours of orders.

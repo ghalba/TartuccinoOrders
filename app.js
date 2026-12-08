@@ -534,6 +534,51 @@
     S.monthDays = r.data || []; S.expenses = e.data || [];
     S.monthLoaded = true;
     setStatus("");
+    const ms = await sb.rpc("months_report");
+    if (ms.error) { console.error(ms.error); S.months = null; } else S.months = ms.data || [];
+  }
+
+  // Résumé des mois : une ligne par mois, du plus ancien au plus récent, avec le cumul
+  function renderMonths() {
+    const tb = $("monthsBody"); tb.replaceChildren();
+    if (S.months == null) {
+      tb.append(el("tr", null, el("td", { colspan: "7", class: "empty", text: S.monthLoaded
+        ? "Résumé indisponible : exécutez la dernière version de supabase-setup.sql dans Supabase."
+        : "Chargement…" })));
+      return;
+    }
+    const rows = S.months.map((m) => {
+      const income = Number(m.paid_cents) || 0, exp = Number(m.expense_cents) || 0;
+      return { m: m.month, orders: Number(m.orders) || 0, income, exp, net: income - exp };
+    });
+    const maxAbs = Math.max(1, ...rows.map((r) => Math.abs(r.net)));
+    let cum = 0, tot = { orders: 0, income: 0, exp: 0 };
+    if (!rows.length) tb.append(el("tr", null, el("td", { colspan: "7", class: "empty", text: "Aucune donnée pour l'instant." })));
+    for (const r of rows) {
+      cum += r.net; tot.orders += r.orders; tot.income += r.income; tot.exp += r.exp;
+      const bar = el("div", { class: "mbar", title: (r.net > 0 ? "+" : "") + money(r.net) });
+      const fill = el("span", { class: r.net < 0 ? "neg" : "pos" });
+      fill.style.width = (Math.abs(r.net) / maxAbs * 50) + "%";
+      bar.append(fill);
+      const tr = el("tr", { class: r.m === S.month ? "current" : "", tabindex: "0", title: "Ouvrir " + niceMonth(r.m) },
+        el("td", { text: niceMonth(r.m) }),
+        el("td", { class: "r num", text: r.orders ? String(r.orders) : "—" }),
+        el("td", { class: "r num", text: money(r.income) }),
+        el("td", { class: "r num", text: money(r.exp) }),
+        el("td", { class: "r num" + (r.net < 0 ? " neg" : ""), text: (r.net > 0 ? "+" : "") + money(r.net) }),
+        el("td", null, bar),
+        el("td", { class: "r num" + (cum < 0 ? " neg" : ""), text: (cum > 0 ? "+" : "") + money(cum) }));
+      const open = () => { openMonth(r.m); $("monthView").scrollIntoView({ behavior: "smooth", block: "start" }); };
+      tr.addEventListener("click", open);
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+      tb.append(tr);
+    }
+    const net = tot.income - tot.exp;
+    $("yOrders").textContent = String(tot.orders);
+    $("yIncome").textContent = money(tot.income);
+    $("yExp").textContent = money(tot.exp);
+    $("yNet").textContent = (net > 0 ? "+" : "") + money(net);
+    $("yNet").classList.toggle("neg", net < 0);
   }
   async function openMonth(m) {
     S.month = m; $("monthPick").value = m;
@@ -621,25 +666,31 @@
         el("div", { class: "track" }, fill)));
     }
 
-    // Jour par jour (jours avec activité, du plus récent au plus ancien)
+    // Jour par jour : tous les jours du mois, du 1er au dernier
     const days = new Map();
     const get = (d) => days.get(d) || (days.set(d, { orders: 0, income: 0, exp: 0 }), days.get(d));
     for (const d of S.monthDays) { const r = get(d.day); r.orders = Number(d.orders) || 0; r.income = Number(d.paid_cents) || 0; }
     for (const x of S.expenses) get(x.day).exp += x.amount_cents;
     const tb = $("daysBody"); tb.replaceChildren();
-    const keys = [...days.keys()].sort().reverse();
-    if (!keys.length) tb.append(el("tr", null, el("td", { colspan: "5", class: "empty", text: S.monthLoaded ? "Aucune activité ce mois-ci." : "Chargement…" })));
-    const t = todayStr();
-    for (const k of keys) {
-      const r = days.get(k), net = r.income - r.exp;
-      const tr = el("tr", { class: k === t ? "today" : "" },
+    const t = todayStr(), { last } = monthRange(S.month);
+    for (let n = 1; n <= last; n++) {
+      const k = S.month + "-" + String(n).padStart(2, "0");
+      const r = days.get(k), dow = new Date(Number(S.month.slice(0, 4)), Number(S.month.slice(5, 7)) - 1, n).getDay();
+      const cls = [k === t ? "today" : "", !r ? "empty-day" : "", dow === 0 || dow === 6 ? "weekend" : ""].filter(Boolean).join(" ");
+      if (!r) {
+        tb.append(el("tr", { class: cls }, el("td", { text: shortDay(k) }),
+          el("td", { class: "r", text: "—" }), el("td", { class: "r", text: "—" }), el("td", { class: "r", text: "—" }), el("td", { class: "r", text: "—" })));
+        continue;
+      }
+      const net = r.income - r.exp;
+      tb.append(el("tr", { class: cls },
         el("td", { text: shortDay(k) }),
-        el("td", { class: "r num", text: String(r.orders) }),
-        el("td", { class: "r num", text: money(r.income) }),
+        el("td", { class: "r num", text: r.orders ? String(r.orders) : "—" }),
+        el("td", { class: "r num", text: r.income ? money(r.income) : "—" }),
         el("td", { class: "r num", text: r.exp ? money(r.exp) : "—" }),
-        el("td", { class: "r num" + (net < 0 ? " neg" : ""), text: (net > 0 ? "+" : "") + money(net) }));
-      tb.append(tr);
+        el("td", { class: "r num" + (net < 0 ? " neg" : ""), text: (net > 0 ? "+" : "") + money(net) })));
     }
+    renderMonths();
     $("dOrders").textContent = String(T.orders);
     $("dIncome").textContent = money(T.income);
     $("dExp").textContent = money(T.exp);

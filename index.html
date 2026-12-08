@@ -178,6 +178,22 @@ select.field { appearance: auto; }
 #monthView .daynav { flex-wrap: wrap; }
 #monthView input[type=month] { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; }
 tr.today td { background: var(--sage-soft); }
+/* Tables whose header row stays visible while scrolling */
+.sticky-wrap { max-height: 70vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.sticky-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: inset 0 -1px 0 var(--line); }
+.sticky-wrap tfoot td { position: sticky; bottom: 0; background: var(--surface); box-shadow: inset 0 1px 0 var(--line); }
+.sticky-wrap table { border-collapse: separate; border-spacing: 0; }
+tr.empty-day td { color: var(--muted); }
+tr.weekend td:first-child { color: var(--terra-deep); }
+.months-table tbody tr { cursor: pointer; }
+.months-table tbody tr:hover td { background: var(--sage-soft); }
+.months-table tr.current td { background: var(--terra-soft); font-weight: 500; }
+.bar-col { width: 22%; min-width: 120px; }
+.mbar { position: relative; height: 10px; }
+.mbar::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--line); }
+.mbar span { position: absolute; top: 0; height: 100%; border-radius: 999px; }
+.mbar .pos { left: 50%; background: var(--sage); }
+.mbar .neg { right: 50%; background: var(--terra); }
 @media (max-width: 420px) { .exp-row { grid-template-columns: minmax(0, 1fr) auto; } .exp-row .btn { grid-column: 1 / -1; justify-self: end; } }
 .login { max-width: 400px; margin: 6vh auto 0; background: var(--bg); border-color: transparent; }
 .login .logo { width: 240px; max-width: 100%; display: block; margin: 0 auto 6px; }
@@ -369,11 +385,22 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
 
     <section class="panel" aria-labelledby="daysH">
       <h2 id="daysH">Jour par jour</h2>
-      <div class="table-wrap">
+      <div class="table-wrap sticky-wrap">
         <table>
           <thead><tr><th>Jour</th><th class="r">Commandes</th><th class="r">Recettes</th><th class="r">Dépenses</th><th class="r">Résultat</th></tr></thead>
           <tbody id="daysBody"></tbody>
           <tfoot><tr><td>Total</td><td class="r num" id="dOrders">0</td><td class="r num" id="dIncome">0,00</td><td class="r num" id="dExp">0,00</td><td class="r num" id="dNet">0,00</td></tr></tfoot>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="monthsH">
+      <div class="panel-head"><h2 id="monthsH">Résumé des mois</h2><span class="label">Cliquez sur un mois pour l'ouvrir</span></div>
+      <div class="table-wrap sticky-wrap">
+        <table class="months-table">
+          <thead><tr><th>Mois</th><th class="r">Commandes</th><th class="r">Recettes</th><th class="r">Dépenses</th><th class="r">Résultat</th><th class="bar-col"></th><th class="r">Cumul</th></tr></thead>
+          <tbody id="monthsBody"></tbody>
+          <tfoot><tr><td>Total</td><td class="r num" id="yOrders">0</td><td class="r num" id="yIncome">0,00</td><td class="r num" id="yExp">0,00</td><td class="r num" id="yNet">0,00</td><td></td><td></td></tr></tfoot>
         </table>
       </div>
     </section>
